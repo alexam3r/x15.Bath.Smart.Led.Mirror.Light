@@ -835,7 +835,7 @@ static void test_night_mode_hold_never_dims(void) {
     now += 30;
     m.onButton(holdTick(), now);
     m.tick(now);
-    TEST_ASSERT_EQUAL_UINT8(cfg::DEFAULT_BRIGHTNESS - cfg::DIM_STEP, m.frame()[0].r);
+    TEST_ASSERT_EQUAL_UINT8(cie8(255 - cfg::DIM_LIGHTNESS_STEP), m.frame()[0].r);
 }
 
 static void test_dim_bounces_5_255(void) {
@@ -1790,10 +1790,9 @@ static void test_color_command_transitions_over_500ms(void) {
     run(m, now, cfg::TRANSITION_MS / 2);
     const Rgbw mid = m.frame()[0];
     TEST_ASSERT_TRUE_MESSAGE(allPixelsEqual(m.frame(), mid), "transition frame is not uniform");
-    // Halfway to the eye (CIE 1931, v1.3.0), which is ~20 % PWM, not 50 %.
-    TEST_ASSERT_TRUE_MESSAGE(channelBetween(lightness8(mid.r), 115, 145), "red did not fade halfway (to the eye) at 250 ms");
-    // blue rises from 50 (lightness 131) to 255: halfway to the eye is ~190.
-    TEST_ASSERT_TRUE_MESSAGE(channelBetween(lightness8(mid.b), 180, 200), "blue did not rise halfway (to the eye) at 250 ms");
+    // Flux-preserving cross-fade in linear PWM (v1.8.0): halfway at 250 ms -> ~50 % PWM each.
+    TEST_ASSERT_TRUE_MESSAGE(channelBetween(mid.r, 110, 145), "red did not fade halfway in PWM at 250 ms");
+    TEST_ASSERT_TRUE_MESSAGE(channelBetween(mid.b, 140, 175), "blue did not rise halfway in PWM at 250 ms");
     run(m, now, cfg::TRANSITION_MS / 2 + 50);
     TEST_ASSERT_TRUE(allPixelsEqual(m.frame(), Rgbw{0, 0, 255, 0}));
 }
@@ -1822,8 +1821,9 @@ static void test_makeup_toggle_transitions(void) {
     m.onButton(click(2), now);  // solid -> makeup
     run(m, now, cfg::TRANSITION_MS / 2);
     const Rgbw mid = m.frame()[0];
-    TEST_ASSERT_TRUE(channelBetween(lightness8(mid.r), 115, 145));  // halfway to the eye
-    TEST_ASSERT_TRUE(channelBetween(lightness8(mid.w), 110, 140));
+    TEST_ASSERT_TRUE(channelBetween(mid.r, 110, 145));  // flux-preserving ~50 % PWM each (v1.8.0)
+    TEST_ASSERT_TRUE(channelBetween(mid.w, 110, 145));
+    TEST_ASSERT_TRUE(static_cast<int>(mid.r) + static_cast<int>(mid.w) >= 245);
     run(m, now, cfg::TRANSITION_MS / 2 + 50);
     TEST_ASSERT_TRUE(allPixelsEqual(m.frame(), kMakeupColor));
 }
@@ -1859,7 +1859,7 @@ static void test_hold_dimming_stays_immediate(void) {
         m.onButton(holdTick(), now);
     }
     m.tick(now);
-    TEST_ASSERT_TRUE(allPixelsEqual(m.frame(), scale(kSolidDefault, cfg::DIM_MAX - cfg::DIM_STEP)));
+    TEST_ASSERT_TRUE(allPixelsEqual(m.frame(), scale(kSolidDefault, cie8(255 - cfg::DIM_LIGHTNESS_STEP))));
     m.onButton(holdEnd(), now);
 }
 
@@ -2284,11 +2284,11 @@ static uint32_t powerChoice = 0;
 static unsigned powerRandomDraws = 0;
 static uint32_t powerRandom(uint32_t bound) {
     ++powerRandomDraws;
-    return bound == 2 ? powerChoice : 0;
+    return bound == 3 ? powerChoice : 0;
 }
 
 static void test_random_power_on_selects_both_animations(void) {
-    for (powerChoice = 0; powerChoice <= 1; ++powerChoice) {
+    for (powerChoice = 0; powerChoice <= 2; ++powerChoice) {
         Mirror m(powerRandom);
         uint32_t now = 0;
         m.begin(now);
@@ -2296,7 +2296,8 @@ static void test_random_power_on_selects_both_animations(void) {
         run(m, now, 50);  // second power frame
         const uint16_t lit = litPixelCount(m.frame());
         if (powerChoice == 0) TEST_ASSERT_EQUAL_UINT16(1, lit);
-        else TEST_ASSERT_TRUE_MESSAGE(lit >= 8, "segmented branch rendered the slider");
+        else if (powerChoice == 1) TEST_ASSERT_TRUE_MESSAGE(lit >= 8, "segmented branch rendered the slider");
+        else TEST_ASSERT_EQUAL_UINT16_MESSAGE(2, lit, "curtain branch did not light both opposite centres");
         run(m, now, 2545 - now);
         TEST_ASSERT_TRUE(PowerState::SlideOn == m.power());
         run(m, now, 5);
@@ -2306,18 +2307,18 @@ static void test_random_power_on_selects_both_animations(void) {
 }
 
 static void test_random_power_off_selects_independently_of_power_on(void) {
-    for (uint32_t on = 0; on <= 1; ++on) {
+    for (uint32_t on = 0; on <= 2; ++on) {
         powerChoice = on;
         Mirror m(powerRandom);
         uint32_t now = 0;
         m.begin(now);
         powerOnSettled(m, now);
-        powerChoice = 1 - on;
+        powerChoice = (on + 1) % 3;
         const uint32_t start = now;
         m.apply(lightState(0), now);
         run(m, now, 75);  // slider remains fully lit on its third frame
         if (powerChoice == 0) TEST_ASSERT_TRUE(allPixelsEqual(m.frame(), kMakeupColor));
-        else TEST_ASSERT_FALSE_MESSAGE(allPixelsEqual(m.frame(), kMakeupColor), "shutdown reused the slider");
+        else if (powerChoice == 1) TEST_ASSERT_FALSE_MESSAGE(allPixelsEqual(m.frame(), kMakeupColor), "shutdown reused the slider");
         run(m, now, start + 2570 - now);
         TEST_ASSERT_TRUE(PowerState::SlideOff == m.power());
         run(m, now, 5);

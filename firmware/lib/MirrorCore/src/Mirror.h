@@ -13,6 +13,7 @@
 #include "MotionGate.h"
 #include "Ramp.h"
 #include "Types.h"
+#include "effects/CurtainAnimation.h"
 #include "effects/Effect.h"
 #include "effects/Glitch.h"
 #include "effects/SlideAnimation.h"
@@ -69,7 +70,8 @@ private:
     uint8_t g_ = cfg::DEFAULT_G;
     uint8_t b_ = cfg::DEFAULT_B;
     uint8_t brightness_ = cfg::DEFAULT_BRIGHTNESS;
-    int16_t dimDir_ = static_cast<int16_t>(cfg::DIM_STEP);  // v27 initial +5
+    int16_t dimLightness_ = 255;                                           // CIE 1931 lightness for hold dimming (v1.8.0)
+    int16_t dimDir_ = static_cast<int16_t>(cfg::DIM_LIGHTNESS_STEP);       // v27 initial positive
     bool    holdLocked_ = false;
     bool    holding_    = false;  // between HoldStart and HoldEnd
 
@@ -101,9 +103,13 @@ private:
     uint32_t nextAutoEffectMs_ = 0;
     uint32_t lastStepMs_       = 0;
 
-    SlideAnimation slide_;
+    enum class PowerAnim : uint8_t { Slide, Segmented, Curtain };
+    PowerAnim pickPowerAnim();
+
+    SlideAnimation     slide_;
     SegmentedAnimation segments_;
-    bool           segmentedPower_ = false;
+    CurtainAnimation   curtain_;
+    PowerAnim          powerAnim_ = PowerAnim::Slide;
     MotionGate     gate_;
     GlitchOverlay  glitch_;
     bool           glitchEnabled_    = true;

@@ -13,10 +13,11 @@ struct EffectEntry {
     const char* name;
     Effect*     effect;
     uint16_t    weight;
+    bool        enabled;
 };
 
-Effect*     effectInstance(EffectId id);          // nullptr for None
+Effect*     effectInstance(EffectId id);          // nullptr for None or disabled
 const char* effectName(EffectId id);              // its kEffects[] name; nullptr for None
-EffectId    effectIdFromName(const char* name);   // exact, case-sensitive; None if unknown
-EffectId    randomEffect(RandomFn rnd);           // weighted selection: rainbow 115, others 100
+EffectId    effectIdFromName(const char* name);   // exact, case-sensitive; None if unknown or disabled
+EffectId    randomEffect(RandomFn rnd);           // weighted selection among enabled effects
 const char* baseModeName(BaseMode m);             // "solid" | "makeup"

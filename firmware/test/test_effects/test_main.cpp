@@ -12,11 +12,15 @@
 #include "Config.h"
 #include "Frame.h"
 #include "Types.h"
+#include "effects/Aurora.h"
+#include "effects/Comet.h"
+#include "effects/DualComet.h"
 #include "effects/Effect.h"
 #include "effects/EffectRegistry.h"
-#include "effects/Comet.h"
-#include "effects/Snake.h"
+#include "effects/Prism.h"
+#include "effects/Ripples.h"
 #include "effects/SlideAnimation.h"
+#include "effects/Snake.h"
 #include "effects/Wave.h"
 
 void setUp(void) {}
@@ -256,9 +260,8 @@ static void test_rainbow_snake_blends_with_base(void) {
     TEST_ASSERT_TRUE(rgbw(255, 0, 0, 0) == f[100]);
 }
 
-// Golden frames vs v27 processAnimation() MODE_EFFECT_SNAKE branch (main.cpp
-// lines 1019-1074 @ d4421dd), computed offline for startPos=0, direction=+1
-// (zeroRandom), base = solid. Call N renders step N-1.
+// DarkSnake CIE 1931 frames (v1.8.0): integer perceptual darkening, exact at
+// alpha 0 and full black on the solid head.
 static void test_dark_snake_golden_frames(void) {
     DarkSnake snake;
     Frame f;
@@ -271,22 +274,25 @@ static void test_dark_snake_golden_frames(void) {
     DarkSnake s15;
     Frame f15;
     s15.begin(ctx);
-    for (int i = 0; i < 16; ++i) s15.step(f15, ctx);  // call 16 -> step 15, alpha 0.5, head 15
-    TEST_ASSERT_TRUE(rgbw(127, 70, 25, 0) == f15[15]);
+    for (int i = 0; i < 16; ++i) s15.step(f15, ctx);  // call 16 -> step 15, alpha 127, head 15
+    TEST_ASSERT_TRUE(scale(kSolid, cie8(static_cast<uint8_t>(255 - 127))) == f15[15]);
 
     DarkSnake s100;
     Frame f100;
     s100.begin(ctx);
-    for (int i = 0; i < 101; ++i) s100.step(f100, ctx);  // call 101 -> step 100, alpha 1, head 100
+    for (int i = 0; i < 101; ++i) s100.step(f100, ctx);  // call 101 -> step 100, alpha 255, head 100
     TEST_ASSERT_TRUE(kBlack == f100[100]);  // dist 0 -> solid head -> black
-    TEST_ASSERT_TRUE(kSolid == f100[130]);  // dist 138 (head-i+168) >= SNAKE_SIZE -> unaffected base
+    TEST_ASSERT_TRUE(kSolid == f100[130]);  // dist 138 >= SNAKE_SIZE -> unaffected base
     TEST_ASSERT_TRUE(kSolid == f100[0]);    // dist 100 >= SNAKE_SIZE -> unaffected base
+    // Mid-tail (dist 32 -> snakeL 127 -> cie8(127) == 47, halfway to the eye).
+    TEST_ASSERT_TRUE(scale(kSolid, cie8(127)) == f100[68]);
 
     DarkSnake s200;
     Frame f200;
     s200.begin(ctx);
-    for (int i = 0; i < 201; ++i) s200.step(f200, ctx);  // call 201 -> step 200, alpha 0.9333, head 32 (wrapped)
-    TEST_ASSERT_TRUE(rgbw(16, 9, 3, 0) == f200[32]);
+    for (int i = 0; i < 201; ++i) s200.step(f200, ctx);  // call 201 -> step 200, head 32 (wrapped)
+    const uint8_t a200 = fadeAlpha(200, cfg::TOTAL_LEDS + cfg::SNAKE_SIZE, cfg::SNAKE_FADE_STEPS);
+    TEST_ASSERT_TRUE(scale(kSolid, cie8(static_cast<uint8_t>(255 - a200))) == f200[32]);
 }
 
 static void test_rainbow_snake_golden_frames(void) {
@@ -428,20 +434,6 @@ static void test_rainbow_snake_is_smooth_and_saturated(void) {
 
 // --- Wave (dark pulse) ------------------------------------------------------
 
-static float waveDarkFactor(uint16_t i, uint16_t center) {
-    // v27 getDarkFactor (main.cpp lines 1169-1175 @ d4421dd), using
-    // MirrorCore's own already-tested ringDist(). Only used by the
-    // meeting-point test below, to check rule #6 (max, never sum)
-    // independently of the golden hardcoded frames.
-    uint16_t d = ringDist(i, center);
-    if (d <= cfg::WAVE_CORE) return 1.0f;
-    if (d <= cfg::WAVE_RADIUS) {
-        return 1.0f - static_cast<float>(d - cfg::WAVE_CORE) /
-                           static_cast<float>(cfg::WAVE_RADIUS - cfg::WAVE_CORE);
-    }
-    return 0.0f;
-}
-
 static void test_wave_finishes_after_103_steps(void) {
     Wave wave;
     Frame f;
@@ -480,6 +472,16 @@ static void test_wave_fades_back_to_base(void) {
 // recomputing the expected pixel independently in this test from ringDist
 // for steps limit-2..limit+2 (center = CENTERS[0] = 9, from the
 // deterministic zeroRandom) rather than a single hardcoded value.
+static uint8_t waveDarkFactor8(uint16_t i, uint16_t center) {
+    const uint16_t d = ringDist(i, center);
+    if (d <= cfg::WAVE_CORE) return 255;
+    if (d <= cfg::WAVE_RADIUS) {
+        return static_cast<uint8_t>(
+            255U - static_cast<uint32_t>(d - cfg::WAVE_CORE) * 255U / (cfg::WAVE_RADIUS - cfg::WAVE_CORE));
+    }
+    return 0;
+}
+
 static void test_wave_meeting_point_not_darker_than_single_wave(void) {
     EffectContext ctx{kSolid, zeroRandom};
     const uint16_t center = 9;
@@ -491,11 +493,11 @@ static void test_wave_meeting_point_not_darker_than_single_wave(void) {
         wave.begin(ctx);
         for (int i = 0; i <= targetStep; ++i) wave.step(f, ctx);  // call targetStep+1 -> step targetStep
 
-        int eff = (targetStep < limit) ? targetStep : limit;
-        float fadeOut = 1.0f;
+        const int eff = (targetStep < limit) ? targetStep : limit;
+        uint8_t fadeOut = 255;
         if (targetStep > limit) {
-            fadeOut = 1.0f - static_cast<float>(targetStep - limit) / static_cast<float>(cfg::WAVE_RADIUS);
-            if (fadeOut < 0.0f) fadeOut = 0.0f;
+            const uint32_t past = static_cast<uint32_t>(targetStep - limit);
+            fadeOut = (past >= cfg::WAVE_RADIUS) ? 0 : static_cast<uint8_t>(255U - past * 255U / cfg::WAVE_RADIUS);
         }
         int cw = center + eff;
         while (cw >= static_cast<int>(cfg::TOTAL_LEDS)) cw -= cfg::TOTAL_LEDS;
@@ -503,11 +505,10 @@ static void test_wave_meeting_point_not_darker_than_single_wave(void) {
         while (ccw < 0) ccw += cfg::TOTAL_LEDS;
 
         for (uint16_t i = 0; i < Frame::kSize; ++i) {
-            float dCw = waveDarkFactor(i, static_cast<uint16_t>(cw));
-            float dCcw = waveDarkFactor(i, static_cast<uint16_t>(ccw));
-            float dark = (dCw > dCcw ? dCw : dCcw) * fadeOut;
-            uint8_t bm = static_cast<uint8_t>((1.0f - dark) * 255.0f);
-            Rgbw expected = scale(kSolid, bm);
+            const uint8_t dCw = waveDarkFactor8(i, static_cast<uint16_t>(cw));
+            const uint8_t dCcw = waveDarkFactor8(i, static_cast<uint16_t>(ccw));
+            const uint8_t dark = scale8(dCw > dCcw ? dCw : dCcw, fadeOut);
+            const Rgbw expected = scale(kSolid, cie8(static_cast<uint8_t>(255 - dark)));
             TEST_ASSERT_TRUE_MESSAGE(expected == f[i], "wave meeting-point pixel mismatch");
 
             // No channel may exceed base -> proves no double-darkening/wrap.
@@ -519,10 +520,7 @@ static void test_wave_meeting_point_not_darker_than_single_wave(void) {
     }
 }
 
-// Golden frames vs v27 processAnimation() MODE_EFFECT_WAVE branch + v27
-// getDarkFactor() (main.cpp lines 1076-1136 and 1169-1175 @ d4421dd),
-// computed offline for center=CENTERS[0]=9 (zeroRandom), base = solid.
-// Call N renders step N-1.
+// Wave CIE 1931 frames (v1.8.0): center=CENTERS[0]=9 (zeroRandom), base = solid.
 static void test_wave_golden_frames(void) {
     EffectContext ctx{kSolid, zeroRandom};
 
@@ -530,24 +528,24 @@ static void test_wave_golden_frames(void) {
     Frame f0;
     w0.begin(ctx);
     w0.step(f0, ctx);  // call 1 -> step 0
-    TEST_ASSERT_TRUE(kBlack == f0[9]);                  // dist 0 to center -> core -> black
-    TEST_ASSERT_TRUE(rgbw(101, 55, 19, 0) == f0[0]);     // dist 9 -> partial darkening
-    TEST_ASSERT_TRUE(kSolid == f0[100]);                 // far away -> untouched base
+    TEST_ASSERT_TRUE(kBlack == f0[9]);  // dist 0 to center -> core -> black
+    TEST_ASSERT_TRUE(scale(kSolid, cie8(static_cast<uint8_t>(255 - waveDarkFactor8(0, 9)))) == f0[0]);
+    TEST_ASSERT_TRUE(kSolid == f0[100]);  // far away -> untouched base
 
     Wave w50;
     Frame f50;
     w50.begin(ctx);
     for (int i = 0; i < 51; ++i) w50.step(f50, ctx);  // call 51 -> step 50
-    TEST_ASSERT_TRUE(kBlack == f50[59]);                 // at CW center -> black
-    TEST_ASSERT_TRUE(rgbw(50, 27, 9, 0) == f50[65]);      // near CW center -> partial
+    TEST_ASSERT_TRUE(kBlack == f50[59]);  // at CW center -> black
+    TEST_ASSERT_TRUE(scale(kSolid, cie8(static_cast<uint8_t>(255 - waveDarkFactor8(65, 59)))) == f50[65]);
 
     Wave w84;
     Frame f84;
     w84.begin(ctx);
     for (int i = 0; i < 85; ++i) w84.step(f84, ctx);  // call 85 -> step 84 (meeting point)
-    TEST_ASSERT_TRUE(kBlack == f84[93]);                 // CW==CCW==93 -> black
-    TEST_ASSERT_TRUE(kBlack == f84[90]);                  // still within core of the merged wave
-    TEST_ASSERT_TRUE(rgbw(170, 93, 33, 0) == f84[80]);    // partial darkening
+    TEST_ASSERT_TRUE(kBlack == f84[93]);  // CW==CCW==93 -> black
+    TEST_ASSERT_TRUE(kBlack == f84[90]);  // still within core of the merged wave
+    TEST_ASSERT_TRUE(scale(kSolid, cie8(static_cast<uint8_t>(255 - waveDarkFactor8(80, 93)))) == f84[80]);
 }
 
 // --- EffectRegistry ----------------------------------------------------------
@@ -583,10 +581,9 @@ static void test_comet_head_is_yellow_with_a_tail_even_to_the_eye(void) {
     fx.begin(ctx);
     for (int i = 0; i <= 100; ++i) fx.step(f, ctx);  // renders step 100: head at pixel 100, full alpha
     TEST_ASSERT_TRUE_MESSAGE(kYellow == f[100], "the head must be saturated yellow");
-    // 20 LEDs behind the head: halfway to the eye, t = 255 * (40-20) / 40
-    TEST_ASSERT_TRUE(lerpPerceptual(kSolid, kYellow, 127) == f[80]);
-    // 10 LEDs behind: t = 255 * 30 / 40 — brighter than further back
-    TEST_ASSERT_TRUE(lerpPerceptual(kSolid, kYellow, 191) == f[90]);
+    // Flux-preserving cross-fade with perceptual tail taper (v1.8.0):
+    TEST_ASSERT_TRUE(lerp(kSolid, kYellow, cie8(127)) == f[80]);
+    TEST_ASSERT_TRUE(lerp(kSolid, kYellow, cie8(191)) == f[90]);
     TEST_ASSERT_TRUE_MESSAGE(kSolid == f[60], "the tail must end after COMET_TAIL pixels");
     TEST_ASSERT_TRUE_MESSAGE(kSolid == f[101], "nothing may light up ahead of the head");
 }
@@ -625,7 +622,69 @@ static void test_comet_blends_yellow_tail_into_makeup(void) {
     TEST_ASSERT_TRUE(f[90].r > 0 && f[90].r == f[90].g && f[90].b == 0);
     TEST_ASSERT_TRUE(f[90].w > 0 && f[90].w < 255);
     TEST_ASSERT_TRUE(f[90].r > f[80].r && f[90].w < f[80].w);
+    // Flux conservation (fix 1.4): no dark valley across W <-> RGB cross-fade!
+    for (int back = 0; back < static_cast<int>(cfg::COMET_TAIL); ++back) {
+        const Rgbw p = f[100 - back];
+        TEST_ASSERT_TRUE_MESSAGE(static_cast<int>(p.r) + static_cast<int>(p.w) >= 253,
+                                 "comet tail dipped in brightness on makeup white");
+    }
     TEST_ASSERT_TRUE(kMakeup == f[60]);
+}
+
+// --- New effects (v1.8.0): Aurora, Prism, DualComet, Ripples ----------------
+
+static void checkNewEffectLifecycle(Effect& fx, uint16_t expectedSteps) {
+    Frame f;
+    EffectContext ctx{kMakeup, lcgRandom};
+    fx.begin(ctx);
+    TEST_ASSERT_TRUE(fx.stepIntervalMs() >= 20 && fx.stepIntervalMs() <= 60);
+
+    // First frame (step 0, alpha 0) must equal plain base.
+    TEST_ASSERT_TRUE(fx.step(f, ctx));
+    for (uint16_t i = 0; i < Frame::kSize; ++i) TEST_ASSERT_TRUE(kMakeup == f[i]);
+
+    uint16_t calls = 1;
+    bool sawAccent = false;
+    while (fx.step(f, ctx)) {
+        ++calls;
+        for (uint16_t i = 0; i < Frame::kSize; ++i) {
+            if (f[i].r > 20 || f[i].g > 20 || f[i].b > 20) {
+                sawAccent = true;
+                // Flux conservation: RGB peak + W never plunges into a dark valley.
+                uint8_t maxRgb = f[i].r;
+                if (f[i].g > maxRgb) maxRgb = f[i].g;
+                if (f[i].b > maxRgb) maxRgb = f[i].b;
+                TEST_ASSERT_TRUE_MESSAGE(static_cast<int>(maxRgb) + static_cast<int>(f[i].w) >= 180,
+                                         "accent pixel dipped too dark on makeup background");
+            }
+        }
+        TEST_ASSERT_TRUE_MESSAGE(calls < 1000, "effect did not finish");
+    }
+    ++calls;  // final call returned false
+    TEST_ASSERT_EQUAL_UINT16(expectedSteps, calls);
+    TEST_ASSERT_TRUE_MESSAGE(sawAccent, "effect never drew visible accent colours");
+    // Final frame (alpha 0) returns cleanly to plain base.
+    for (uint16_t i = 0; i < Frame::kSize; ++i) TEST_ASSERT_TRUE(kMakeup == f[i]);
+}
+
+static void test_aurora_lifecycle_and_flux(void) {
+    Aurora fx;
+    checkNewEffectLifecycle(fx, cfg::AURORA_STEPS + 1);
+}
+
+static void test_prism_lifecycle_and_flux(void) {
+    Prism fx;
+    checkNewEffectLifecycle(fx, cfg::TOTAL_LEDS + cfg::PRISM_WIDTH + 1);
+}
+
+static void test_dual_comet_lifecycle_and_flux(void) {
+    DualComet fx;
+    checkNewEffectLifecycle(fx, cfg::TOTAL_LEDS / 2 + cfg::DUAL_COMET_TAIL + cfg::DUAL_COMET_BLOOM_STEPS + 1);
+}
+
+static void test_ripples_lifecycle_and_flux(void) {
+    Ripples fx;
+    checkNewEffectLifecycle(fx, cfg::RIPPLES_STEPS + 1);
 }
 
 // --- Shared effect helpers (Effect.h, v1.2.0) -------------------------------
@@ -640,9 +699,11 @@ static void test_fade_alpha_ramps_in_and_out(void) {
 }
 
 static void test_registry_names_roundtrip(void) {
-    const EffectId ids[] = {EffectId::Dark, EffectId::Rainbow, EffectId::Wave, EffectId::Comet};
-    const char* expectedNames[] = {"dark", "rainbow", "wave", "comet"};
-    for (int i = 0; i < 4; ++i) {
+    const EffectId ids[] = {EffectId::Dark,   EffectId::Rainbow,   EffectId::Wave,    EffectId::Comet,
+                            EffectId::Aurora, EffectId::Prism,     EffectId::DualComet, EffectId::Ripples};
+    const char* expectedNames[] = {"dark",   "rainbow", "wave",       "comet",
+                                   "aurora", "prism",   "dual_comet", "ripples"};
+    for (int i = 0; i < 8; ++i) {
         const char* name = effectName(ids[i]);
         TEST_ASSERT_NOT_NULL(name);
         TEST_ASSERT_EQUAL_STRING(expectedNames[i], name);
@@ -663,33 +724,48 @@ static void test_registry_names_roundtrip(void) {
     TEST_ASSERT_EQUAL_STRING("makeup", baseModeName(BaseMode::Makeup));
 }
 
+static constexpr uint32_t kExpectedTotalWeight =
+    (cfg::ENABLE_EFFECT_DARK ? cfg::WEIGHT_DARK : 0) +
+    (cfg::ENABLE_EFFECT_RAINBOW ? cfg::WEIGHT_RAINBOW : 0) +
+    (cfg::ENABLE_EFFECT_WAVE ? cfg::WEIGHT_WAVE : 0) +
+    (cfg::ENABLE_EFFECT_COMET ? cfg::WEIGHT_COMET : 0) +
+    (cfg::ENABLE_EFFECT_AURORA ? cfg::WEIGHT_AURORA : 0) +
+    (cfg::ENABLE_EFFECT_PRISM ? cfg::WEIGHT_PRISM : 0) +
+    (cfg::ENABLE_EFFECT_DUAL_COMET ? cfg::WEIGHT_DUAL_COMET : 0) +
+    (cfg::ENABLE_EFFECT_RIPPLES ? cfg::WEIGHT_RIPPLES : 0);
+
 static uint32_t s_ticket = 0;
 static uint32_t ticketRandom(uint32_t bound) {
-    TEST_ASSERT_EQUAL_UINT32(410, bound);
+    TEST_ASSERT_EQUAL_UINT32(kExpectedTotalWeight, bound);
     TEST_ASSERT_TRUE(s_ticket < bound);
     return s_ticket;
 }
 
 static void test_random_effect_covers_all(void) {
     unsigned dark = 0, rainbow = 0, wave = 0, comet = 0;
-    for (s_ticket = 0; s_ticket < 410; ++s_ticket) {
+    unsigned aurora = 0, prism = 0, dualComet = 0, ripples = 0;
+    for (s_ticket = 0; s_ticket < kExpectedTotalWeight; ++s_ticket) {
         const EffectId id = randomEffect(ticketRandom);
-        const EffectId expected = s_ticket < 90 ? EffectId::Dark :
-                                  s_ticket < 220 ? EffectId::Rainbow :
-                                  s_ticket < 320 ? EffectId::Wave : EffectId::Comet;
-        TEST_ASSERT_TRUE(expected == id);
         switch (id) {
-            case EffectId::Dark: ++dark; break;
-            case EffectId::Rainbow: ++rainbow; break;
-            case EffectId::Wave: ++wave; break;
-            case EffectId::Comet: ++comet; break;
+            case EffectId::Dark:      ++dark; break;
+            case EffectId::Rainbow:   ++rainbow; break;
+            case EffectId::Wave:      ++wave; break;
+            case EffectId::Comet:     ++comet; break;
+            case EffectId::Aurora:    ++aurora; break;
+            case EffectId::Prism:     ++prism; break;
+            case EffectId::DualComet: ++dualComet; break;
+            case EffectId::Ripples:   ++ripples; break;
             default: TEST_FAIL_MESSAGE("removed or unknown effect selected"); break;
         }
     }
-    TEST_ASSERT_EQUAL_UINT32(90, dark);
-    TEST_ASSERT_EQUAL_UINT32(130, rainbow);
-    TEST_ASSERT_EQUAL_UINT32(100, wave);
-    TEST_ASSERT_EQUAL_UINT32(90, comet);
+    TEST_ASSERT_EQUAL_UINT32(cfg::WEIGHT_DARK, dark);
+    TEST_ASSERT_EQUAL_UINT32(cfg::WEIGHT_RAINBOW, rainbow);
+    TEST_ASSERT_EQUAL_UINT32(cfg::WEIGHT_WAVE, wave);
+    TEST_ASSERT_EQUAL_UINT32(cfg::WEIGHT_COMET, comet);
+    TEST_ASSERT_EQUAL_UINT32(cfg::WEIGHT_AURORA, aurora);
+    TEST_ASSERT_EQUAL_UINT32(cfg::WEIGHT_PRISM, prism);
+    TEST_ASSERT_EQUAL_UINT32(cfg::WEIGHT_DUAL_COMET, dualComet);
+    TEST_ASSERT_EQUAL_UINT32(cfg::WEIGHT_RIPPLES, ripples);
 }
 
 int main(int /*argc*/, char ** /*argv*/) {
@@ -718,6 +794,10 @@ int main(int /*argc*/, char ** /*argv*/) {
     RUN_TEST(test_comet_head_is_yellow_with_a_tail_even_to_the_eye);
     RUN_TEST(test_comet_tail_falls_off_monotonically_and_wraps);
     RUN_TEST(test_comet_blends_yellow_tail_into_makeup);
+    RUN_TEST(test_aurora_lifecycle_and_flux);
+    RUN_TEST(test_prism_lifecycle_and_flux);
+    RUN_TEST(test_dual_comet_lifecycle_and_flux);
+    RUN_TEST(test_ripples_lifecycle_and_flux);
     RUN_TEST(test_registry_names_roundtrip);
     RUN_TEST(test_random_effect_covers_all);
     return UNITY_END();

@@ -75,14 +75,35 @@ void Mirror::finishFrame() {
 
 EffectContext Mirror::ctx() const { return EffectContext{baseColor(), rnd_}; }
 
+Mirror::PowerAnim Mirror::pickPowerAnim() {
+    PowerAnim pool[3];
+    uint8_t n = 0;
+    if (cfg::ENABLE_POWER_ANIM_SLIDE) pool[n++] = PowerAnim::Slide;
+    if (cfg::ENABLE_POWER_ANIM_SEGMENTS) pool[n++] = PowerAnim::Segmented;
+    if (cfg::ENABLE_POWER_ANIM_CURTAIN) pool[n++] = PowerAnim::Curtain;
+    return (n > 1) ? pool[rnd_(n)] : pool[0];
+}
+
 void Mirror::powerOn(uint32_t now) {
     if (power_ == PowerState::Off) {
-        segmentedPower_ = rnd_(2) != 0;
-        if (segmentedPower_) segments_.startOn(rnd_);
-        else slide_.startOn(cfg::CENTERS[rnd_(cfg::CENTERS_CNT)]);
+        powerAnim_ = pickPowerAnim();
+        switch (powerAnim_) {
+            case PowerAnim::Slide:
+                slide_.startOn(cfg::CENTERS[rnd_(cfg::CENTERS_CNT)]);
+                break;
+            case PowerAnim::Segmented:
+                segments_.startOn(rnd_);
+                break;
+            case PowerAnim::Curtain:
+                curtain_.startOn(rnd_);
+                break;
+        }
     } else if (power_ == PowerState::SlideOff) {
-        if (segmentedPower_) segments_.reverseToOn();
-        else slide_.reverseToOn();
+        switch (powerAnim_) {
+            case PowerAnim::Slide:     slide_.reverseToOn(); break;
+            case PowerAnim::Segmented: segments_.reverseToOn(); break;
+            case PowerAnim::Curtain:   curtain_.reverseToOn(); break;
+        }
     } else {
         return;  // SlideOn/On: no-op (table 4.1)
     }
@@ -156,13 +177,25 @@ void Mirror::powerOff(bool manual, uint32_t now) {
     effect_ = EffectId::None;
     pending_ = EffectId::None;
     if (power_ == PowerState::On) {
-        segmentedPower_ = rnd_(2) != 0;
-        if (segmentedPower_) segments_.startOff(rnd_);
-        else slide_.startOff(cfg::CENTERS[rnd_(cfg::CENTERS_CNT)]);
+        powerAnim_ = pickPowerAnim();
+        switch (powerAnim_) {
+            case PowerAnim::Slide:
+                slide_.startOff(cfg::CENTERS[rnd_(cfg::CENTERS_CNT)]);
+                break;
+            case PowerAnim::Segmented:
+                segments_.startOff(rnd_);
+                break;
+            case PowerAnim::Curtain:
+                curtain_.startOff(rnd_);
+                break;
+        }
     } else {
         // An unfinished transition reverses in place, with no fresh RNG draw.
-        if (segmentedPower_) segments_.startOff();
-        else slide_.startOff();
+        switch (powerAnim_) {
+            case PowerAnim::Slide:     slide_.startOff(); break;
+            case PowerAnim::Segmented: segments_.startOff(); break;
+            case PowerAnim::Curtain:   curtain_.startOff(); break;
+        }
     }
     power_ = PowerState::SlideOff;
     lastStepMs_ = now;
@@ -205,6 +238,7 @@ void Mirror::applyDefaults() {
     b_ = cfg::DEFAULT_B;
     base_ = BaseMode::Makeup;
     brightness_ = cfg::DEFAULT_BRIGHTNESS;
+    dimLightness_ = 255;
     effect_ = EffectId::None;
     pending_ = EffectId::None;
     shownColor_ = targetColor();
@@ -336,21 +370,30 @@ void Mirror::onButton(const ButtonEvent& ev, uint32_t now) {
                 // powers on or dims, even if HA switches the light on mid-hold.
                 toggleNightModeFromButton(now);
                 holdLocked_ = true;
+            } else {
+                dimLightness_ = lightness8(brightness_);
             }
             break;
         case ButtonEventType::HoldTick:
             if (!holdLocked_ && power_ == PowerState::On) {
                 effect_ = EffectId::None;
-                int v = static_cast<int>(brightness_) + dimDir_;
-                if (v >= cfg::DIM_MAX) {
-                    v = cfg::DIM_MAX;
-                    dimDir_ = static_cast<int16_t>(-cfg::DIM_STEP);
+                // Sync if brightness_ was changed externally (e.g. HA) without a HoldStart.
+                if (cie8(static_cast<uint8_t>(dimLightness_)) != brightness_) {
+                    dimLightness_ = lightness8(brightness_);
                 }
-                if (v <= cfg::DIM_MIN) {
-                    v = cfg::DIM_MIN;
-                    dimDir_ = static_cast<int16_t>(cfg::DIM_STEP);
+                int v = static_cast<int>(dimLightness_) + dimDir_;
+                if (v >= 255) {
+                    v = 255;
+                    dimDir_ = static_cast<int16_t>(-cfg::DIM_LIGHTNESS_STEP);
                 }
-                brightness_ = static_cast<uint8_t>(v);
+                if (v <= cfg::DIM_LIGHTNESS_MIN) {
+                    v = cfg::DIM_LIGHTNESS_MIN;
+                    dimDir_ = static_cast<int16_t>(cfg::DIM_LIGHTNESS_STEP);
+                }
+                dimLightness_ = static_cast<int16_t>(v);
+                uint8_t pwm = cie8(static_cast<uint8_t>(v));
+                if (pwm < cfg::DIM_MIN) pwm = cfg::DIM_MIN;
+                brightness_ = pwm;
                 retarget(now, false);  // dimming is already stepped: no fade
             }
             break;
@@ -397,8 +440,9 @@ void Mirror::tick(uint32_t now) {
     if (trans_.active && (uint32_t)(now - lastTransStepMs_) >= cfg::TRANSITION_STEP_MS) {
         lastTransStepMs_ = now;
         const uint8_t t = trans_.value(now);  // retires itself at the end (t == 255)
-        // Even to the eye (CIE 1931, v1.3.0); exact at both ends.
-        shownColor_ = lerpPerceptual(fromColor_, targetColor(), t);
+        // Cross-fade colour linearly in PWM to preserve total luminous flux across
+        // different emitters (W <-> RGB, v1.8.0); brightness stays CIE 1931 perceptual.
+        shownColor_ = lerp(fromColor_, targetColor(), t);
         shownBrightness_ = lerp8Perceptual(fromBrightness_, brightness_, t);
         staticDirty_ = true;
     }
@@ -432,8 +476,22 @@ void Mirror::tick(uint32_t now) {
     if ((power_ == PowerState::SlideOn || power_ == PowerState::SlideOff) &&
         (uint32_t)(now - lastStepMs_) >= cfg::SLIDE_STEP_MS) {
         lastStepMs_ = now;
-        bool wasTurningOn = segmentedPower_ ? segments_.turningOn() : slide_.turningOn();
-        bool running = segmentedPower_ ? segments_.step(frame_, baseColor()) : slide_.step(frame_, baseColor());
+        bool wasTurningOn = false;
+        bool running = false;
+        switch (powerAnim_) {
+            case PowerAnim::Slide:
+                wasTurningOn = slide_.turningOn();
+                running = slide_.step(frame_, baseColor());
+                break;
+            case PowerAnim::Segmented:
+                wasTurningOn = segments_.turningOn();
+                running = segments_.step(frame_, baseColor());
+                break;
+            case PowerAnim::Curtain:
+                wasTurningOn = curtain_.turningOn();
+                running = curtain_.step(frame_, baseColor());
+                break;
+        }
         finishFrame();
 
         if (!running) {

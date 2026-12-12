@@ -172,10 +172,29 @@ static void test_light_clamping_and_sentinels(void) {
     TEST_ASSERT_EQUAL_INT16(0, out3.g);
     TEST_ASSERT_EQUAL_INT16(255, out3.b);
 
-    // Non-integer brightness ignored (stays -1).
+    // Finite float brightness accepted and rounded (v1.8.0: Node-RED / HA templates).
     LightCommand out4;
     TEST_ASSERT_TRUE(lightOf("{\"brightness\": 12.5}", out4));
-    TEST_ASSERT_EQUAL_INT16(-1, out4.brightness);
+    TEST_ASSERT_EQUAL_INT16(13, out4.brightness);
+
+    LightCommand out4b;
+    TEST_ASSERT_TRUE(lightOf("{\"brightness\": 128.0, \"color\": {\"r\": 255.0, \"g\": 0.4, \"b\": 99.6}}", out4b));
+    TEST_ASSERT_EQUAL_INT16(128, out4b.brightness);
+    TEST_ASSERT_EQUAL_INT16(255, out4b.r);
+    TEST_ASSERT_EQUAL_INT16(0, out4b.g);
+    TEST_ASSERT_EQUAL_INT16(100, out4b.b);
+
+    // Booleans must still be ignored.
+    LightCommand outBool;
+    TEST_ASSERT_TRUE(lightOf("{\"brightness\": true}", outBool));
+    TEST_ASSERT_EQUAL_INT16(-1, outBool.brightness);
+
+    // Whitespace around switch payloads is trimmed (v1.8.0).
+    bool sw = false;
+    TEST_ASSERT_TRUE(parseSwitch(reinterpret_cast<const uint8_t*>(" ON\r\n"), 5, sw));
+    TEST_ASSERT_TRUE(sw);
+    TEST_ASSERT_TRUE(parseSwitch(reinterpret_cast<const uint8_t*>("\t off "), 6, sw));
+    TEST_ASSERT_FALSE(sw);
 
     // state neither "ON" nor "OFF" -> ignored.
     LightCommand out5;
@@ -378,7 +397,7 @@ static void test_state_json_matches_5_3(void) {
     TEST_ASSERT_EQUAL_STRING(
         "{\"state\":\"OFF\",\"brightness\":255,\"color_mode\":\"rgb\","
         "\"color\":{\"r\":255,\"g\":140,\"b\":50},\"effect\":\"makeup\","
-        "\"automation\":\"ON\",\"night_mode\":\"OFF\",\"glitch\":\"ON\",\"fw\":\"1.7.0\","
+        "\"automation\":\"ON\",\"night_mode\":\"OFF\",\"glitch\":\"ON\",\"fw\":\"1.8.0\","
         "\"brightness_pct\":100,\"moveDetection\":\"ON\",\"makeup\":\"ON\"}",
         buf);
 }
@@ -403,7 +422,7 @@ static void test_state_json_running_effect_and_makeup(void) {
     TEST_ASSERT_EQUAL_STRING(
         "{\"state\":\"ON\",\"brightness\":128,\"color_mode\":\"rgb\","
         "\"color\":{\"r\":10,\"g\":20,\"b\":30},\"effect\":\"rainbow\","
-        "\"automation\":\"OFF\",\"night_mode\":\"ON\",\"glitch\":\"OFF\",\"fw\":\"1.7.0\","
+        "\"automation\":\"OFF\",\"night_mode\":\"ON\",\"glitch\":\"OFF\",\"fw\":\"1.8.0\","
         "\"brightness_pct\":50,\"moveDetection\":\"OFF\",\"makeup\":\"ON\"}",
         buf);
 }
@@ -503,7 +522,7 @@ static void test_diag_json(void) {
     TEST_ASSERT_EQUAL_STRING(
         "{\"uptime_s\":3723,\"rssi\":-61,\"reset_reason\":\"POWERON\","
         "\"free_heap\":231000,\"min_free_heap\":198000,\"max_alloc_heap\":110592,"
-        "\"last_effect\":\"comet\",\"fw\":\"1.7.0\"}",
+        "\"last_effect\":\"comet\",\"fw\":\"1.8.0\"}",
         buf);
     TEST_ASSERT_EQUAL_UINT32(n, strlen(buf));
     // Nothing started since boot.

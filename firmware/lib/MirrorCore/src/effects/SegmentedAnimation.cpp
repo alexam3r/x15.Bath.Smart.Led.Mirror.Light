@@ -51,6 +51,9 @@ void SegmentedAnimation::startOff() {
 void SegmentedAnimation::reverseToOn() { turningOn_ = true; }
 
 bool SegmentedAnimation::step(Frame& out, Rgbw base) {
+    // Perceived lightness multipliers for distance 0 (core) .. kEdge (outermost halo).
+    static constexpr uint8_t kEdgeLightness[kEdge + 1] = {255, 191, 127, 63};
+
     out.clear();
     for (uint8_t rank = 0; rank < count_; ++rank) {
         const Segment& segment = segments_[rank];
@@ -58,13 +61,13 @@ bool SegmentedAnimation::step(Frame& out, Rgbw base) {
         int lightness = (progress_ - start) * 255 / kFadeSteps;
         if (lightness <= 0) continue;
         if (lightness > 255) lightness = 255;
-        const uint8_t level = cie8(static_cast<uint8_t>(lightness));
+        const uint8_t coreL = static_cast<uint8_t>(lightness);
         for (int offset = -kEdge; offset < segment.length + kEdge; ++offset) {
             int distance = 0;
             if (offset < 0) distance = -offset;
             else if (offset >= segment.length) distance = offset - segment.length + 1;
-            const uint8_t edge = cie8(static_cast<uint8_t>((kEdge + 1 - distance) * 255 / (kEdge + 1)));
-            const Rgbw pixel = scale(base, scale8(level, edge));
+            const uint8_t level = cie8(scale8(coreL, kEdgeLightness[distance]));
+            const Rgbw pixel = scale(base, level);
             const uint16_t index = (segment.first + offset + cfg::TOTAL_LEDS) % cfg::TOTAL_LEDS;
             Rgbw& dest = out[index];
             // Same base for all cores: max blends halos without over-bright seams.

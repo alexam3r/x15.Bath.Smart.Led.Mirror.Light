@@ -33,11 +33,11 @@ bool Comet::step(Frame& out, const EffectContext& ctx) {
             continue;
         }
         const uint16_t back = static_cast<uint16_t>(cfg::COMET_TAIL - dist);  // TAIL at the head, 1 at the end
-        // Linear in perceived brightness (CIE 1931, v1.3.0): the tail fades
-        // evenly to the eye; the quadratic PWM curve before was a hand-made
-        // approximation of the same thing.
+        // Flux-preserving cross-fade with perceptual tail taper (v1.8.0):
+        // cie8 shapes the yellow falloff evenly to the eye while linear lerp
+        // keeps total luminous flux constant across W <-> RGB (no dark band).
         const uint8_t t = static_cast<uint8_t>(255UL * back / cfg::COMET_TAIL);
-        out[i] = lerpPerceptual(ctx.base, kYellow, scale8(t, alpha));
+        out[i] = lerp(ctx.base, kYellow, cie8(scale8(t, alpha)));
     }
     ++step_;
     return step_ <= kTotalSteps;

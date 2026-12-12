@@ -158,6 +158,11 @@ uint32_t effectMaxSteps(EffectId id) {
         case EffectId::Rainbow: return cfg::TOTAL_LEDS + cfg::SNAKE_SIZE + 1;
         case EffectId::Wave: return cfg::TOTAL_LEDS / 2 + cfg::WAVE_RADIUS + 1;
         case EffectId::Comet: return cfg::TOTAL_LEDS + cfg::COMET_TAIL + 1;
+        case EffectId::Aurora: return cfg::AURORA_STEPS + 1;
+        case EffectId::Prism: return cfg::TOTAL_LEDS + cfg::PRISM_WIDTH + 1;
+        case EffectId::DualComet:
+            return cfg::TOTAL_LEDS / 2 + cfg::DUAL_COMET_TAIL + cfg::DUAL_COMET_BLOOM_STEPS + 1;
+        case EffectId::Ripples: return cfg::RIPPLES_STEPS + 1;
         case EffectId::None: break;
     }
     return 0;

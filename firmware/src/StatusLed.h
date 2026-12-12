@@ -1,17 +1,19 @@
-// Task 7: single WS2812 status LED (GPIO 21, ARCHITECTURE.md 3.1) — Core 0
-// only (owned by Network.cpp).
+// StatusLed (v1.8.0): single WS2812B status LED on GPIO 21 (Core 0 only)
+// using its own dedicated RMT_CHANNEL_2 — zero contention with LedDriver.
 #pragma once
 
-#include <Adafruit_NeoPixel.h>
 #include <cstdint>
 
 #include "Config.h"
+#include "RmtLed.h"
 
 class StatusLed {
 public:
-    void begin();
+    bool begin();
     void set(uint8_t r, uint8_t g, uint8_t b);
 
 private:
-    Adafruit_NeoPixel pixel_{1, cfg::PIN_STATUS_LED, NEO_GRB + NEO_KHZ800};
+    RmtLed  rmt_;
+    uint8_t buf_[3]{};
+    int64_t lastTxEndUs_ = 0;
 };

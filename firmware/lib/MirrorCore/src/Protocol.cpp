@@ -3,6 +3,7 @@
 
 #include <ArduinoJson.h>
 
+#include <cmath>
 #include <cstring>
 #include <strings.h>
 
@@ -17,13 +18,43 @@ int16_t clampByte(int v) {
     return static_cast<int16_t>(v);
 }
 
+bool isAsciiSpace(uint8_t c) {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+// Accepts JSON integers and finite floating-point numbers (e.g. 128.0 from
+// Node-RED / HA templates), rejecting booleans, strings, nulls and NaN/Inf.
+void parseByteField(JsonVariant v, int16_t& out) {
+    if (v.is<bool>()) return;
+    if (v.is<int>()) {
+        out = clampByte(v.as<int>());
+        return;
+    }
+    if (v.is<double>()) {
+        const double d = v.as<double>();
+        if (!std::isfinite(d) || d < -10000.0 || d > 10000.0) return;
+        if (d <= 0.0) {
+            out = 0;
+        } else if (d >= 255.0) {
+            out = 255;
+        } else {
+            out = static_cast<int16_t>(std::lround(d));
+        }
+    }
+}
+
 }  // namespace
 
 bool parseSwitch(const uint8_t* payload, size_t len, bool& out) {
+    size_t begin = 0;
+    while (begin < len && isAsciiSpace(payload[begin])) ++begin;
+    while (len > begin && isAsciiSpace(payload[len - 1])) --len;
+    const size_t trimmed = len - begin;
+
     char buf[8];  // longest accepted token is "false" (5 chars) + NUL
-    if (len >= sizeof(buf)) return false;
-    std::memcpy(buf, payload, len);
-    buf[len] = '\0';
+    if (trimmed == 0 || trimmed >= sizeof(buf)) return false;
+    std::memcpy(buf, payload + begin, trimmed);
+    buf[trimmed] = '\0';
 
     if (strcasecmp(buf, "ON") == 0 || strcasecmp(buf, "1") == 0 || strcasecmp(buf, "TRUE") == 0) {
         out = true;
@@ -53,20 +84,14 @@ bool parseLight(const uint8_t* payload, size_t len, LightCommand& out) {
         // else: field ignored, out.state stays at whatever it was (-1 default).
     }
 
-    JsonVariant brightnessV = doc["brightness"];
-    if (brightnessV.is<int>()) {
-        out.brightness = clampByte(brightnessV.as<int>());
-    }
+    parseByteField(doc["brightness"], out.brightness);
 
     JsonVariant colorV = doc["color"];
     if (colorV.is<JsonObject>()) {
         JsonObject color = colorV.as<JsonObject>();
-        JsonVariant r = color["r"];
-        if (r.is<int>()) out.r = clampByte(r.as<int>());
-        JsonVariant g = color["g"];
-        if (g.is<int>()) out.g = clampByte(g.as<int>());
-        JsonVariant b = color["b"];
-        if (b.is<int>()) out.b = clampByte(b.as<int>());
+        parseByteField(color["r"], out.r);
+        parseByteField(color["g"], out.g);
+        parseByteField(color["b"], out.b);
     }
 
     JsonVariant effectV = doc["effect"];

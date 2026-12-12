@@ -7,6 +7,34 @@
 
 namespace cfg {
 
+// --- Feature switches (v1.8.0) ----------------------------------------------
+// Set any flag to false to disable an effect or power animation completely
+// (removed from random selection and ignored in commands).
+constexpr bool ENABLE_EFFECT_DARK       = true;
+constexpr bool ENABLE_EFFECT_RAINBOW    = true;
+constexpr bool ENABLE_EFFECT_WAVE       = true;
+constexpr bool ENABLE_EFFECT_COMET      = true;
+constexpr bool ENABLE_EFFECT_AURORA     = true;
+constexpr bool ENABLE_EFFECT_PRISM      = true;
+constexpr bool ENABLE_EFFECT_DUAL_COMET = true;
+constexpr bool ENABLE_EFFECT_RIPPLES    = true;
+
+constexpr bool ENABLE_POWER_ANIM_SLIDE    = true;
+constexpr bool ENABLE_POWER_ANIM_SEGMENTS = true;
+constexpr bool ENABLE_POWER_ANIM_CURTAIN  = true;
+static_assert(ENABLE_POWER_ANIM_SLIDE || ENABLE_POWER_ANIM_SEGMENTS || ENABLE_POWER_ANIM_CURTAIN,
+              "at least one power animation must be enabled");
+
+// Random-selection weights for temporary effects (when enabled).
+constexpr uint16_t WEIGHT_DARK       = 90;
+constexpr uint16_t WEIGHT_RAINBOW    = 130;
+constexpr uint16_t WEIGHT_WAVE       = 100;
+constexpr uint16_t WEIGHT_COMET      = 90;
+constexpr uint16_t WEIGHT_AURORA     = 100;
+constexpr uint16_t WEIGHT_PRISM      = 100;
+constexpr uint16_t WEIGHT_DUAL_COMET = 90;
+constexpr uint16_t WEIGHT_RIPPLES    = 90;
+
 // --- Pins -----------------------------------------------------------------
 constexpr uint8_t PIN_LED_LEFT   = 4;
 constexpr uint8_t PIN_LED_RIGHT  = 5;
@@ -32,11 +60,42 @@ constexpr uint16_t WAVE_CORE    = 3;
 constexpr uint32_t WAVE_STEP_MS = 45;
 
 // --- Comet effect (v1.2.0) --------------------------------------------------
-// A yellow head with a COMET_TAIL-pixel tail (fading evenly to the eye, v1.3.0) travels once around the
-// ring (TOTAL_LEDS + COMET_TAIL steps), fading in and out over COMET_FADE_STEPS.
+// A yellow head with a COMET_TAIL-pixel tail (flux-preserving cross-fade with
+// perceptual taper, v1.8.0) travels once around the ring (TOTAL_LEDS + COMET_TAIL steps).
 constexpr uint32_t COMET_STEP_MS    = 30;
 constexpr uint16_t COMET_TAIL       = 40;
 constexpr uint16_t COMET_FADE_STEPS = 20;
+
+// --- Aurora effect (v1.8.0) -------------------------------------------------
+// Three wide drifting bands (emerald, cyan, violet) slowly flow over the base.
+constexpr uint32_t AURORA_STEP_MS    = 40;
+constexpr uint16_t AURORA_STEPS      = 250;  // ~10 s
+constexpr uint16_t AURORA_FADE_STEPS = 35;
+
+// --- Prism effect (v1.8.0) --------------------------------------------------
+// Chromatic R/G/B refraction glint sweeps once around the ring.
+constexpr uint32_t PRISM_STEP_MS    = 30;
+constexpr uint16_t PRISM_WIDTH      = 42;
+constexpr uint16_t PRISM_FADE_STEPS = 24;
+
+// --- Dual Comet effect (v1.8.0) ---------------------------------------------
+// Two contrasting comets launch in opposite directions and collide on the far side.
+constexpr uint32_t DUAL_COMET_STEP_MS    = 30;
+constexpr uint16_t DUAL_COMET_TAIL       = 36;
+constexpr uint16_t DUAL_COMET_BLOOM_STEPS = 24;
+constexpr uint16_t DUAL_COMET_FADE_STEPS = 16;
+
+// --- Ripples effect (v1.8.0) ------------------------------------------------
+// Three staggered coloured ripples expand and fade around the ring.
+constexpr uint32_t RIPPLES_STEP_MS    = 35;
+constexpr uint16_t RIPPLES_STEPS      = 220;  // ~7.7 s
+constexpr uint16_t RIPPLES_MAX_RADIUS = 36;
+constexpr uint16_t RIPPLES_BAND_WIDTH = 12;
+constexpr uint16_t RIPPLES_FADE_STEPS = 25;
+
+// --- Curtain power animation (v1.8.0) ---------------------------------------
+// Opens/closes symmetrically from two opposite centres in SLIDE_MAX_RADIUS steps.
+constexpr uint16_t CURTAIN_EDGE = 14;
 
 // --- Slide effect -------------------------------------------------------
 // v1.0.1: ~20% slower and ~20% longer soft edge than v27 (28 ms, 9 LEDs):
@@ -111,15 +170,28 @@ constexpr uint32_t TRANSITION_MS      = 500;
 constexpr uint32_t TRANSITION_STEP_MS = 20;
 
 // --- Button -----------------------------------------------------------------
-constexpr uint32_t CLICK_GAP_MS  = 400;
-constexpr uint32_t HOLD_MS       = 500;
-constexpr uint32_t DIM_PERIOD_MS = 30;
-constexpr uint8_t  DIM_STEP      = 5;
-constexpr uint8_t  DIM_MIN       = 5;
-constexpr uint8_t  DIM_MAX       = 255;
+constexpr uint32_t CLICK_GAP_MS       = 400;
+constexpr uint32_t HOLD_MS            = 500;
+constexpr uint32_t DIM_PERIOD_MS      = 30;
+constexpr uint8_t  DIM_STEP           = 5;
+constexpr uint8_t  DIM_MIN            = 5;
+constexpr uint8_t  DIM_MAX            = 255;
+// Perceptual button dimming (CIE 1931 lightness, v1.8.0):
+// cie8(37) == 5 == DIM_MIN, cie8(255) == 255 == DIM_MAX; ~55 steps * 30 ms ≈ 1.65 s.
+constexpr uint8_t  DIM_LIGHTNESS_STEP = 4;
+constexpr uint8_t  DIM_LIGHTNESS_MIN  = 37;
 // A hold longer than this is a stuck button (moisture on the button or its
 // Schmitt trigger): it stops ticking until released (v1.2.1).
-constexpr uint32_t HOLD_STUCK_MS = 60UL * 1000;
+constexpr uint32_t HOLD_STUCK_MS      = 60UL * 1000;
+
+// --- Power budget (v1.8.0) --------------------------------------------------
+// Software current limiter in LedDriver::show(): keeps total strip current
+// inside POWER_BUDGET_MA (leaving headroom for ESP32-S3 + WiFi on a 5 A PSU).
+// Makeup (W=255 -> 3360 mA) and default warm RGB (~4398 mA) stay unscaled;
+// extreme multi-channel peaks (e.g. pure RGB white ~7560 mA) scale cleanly.
+constexpr uint32_t POWER_BUDGET_MA = 4500;
+constexpr uint8_t  LED_RGB_CHAN_MA = 15;
+constexpr uint8_t  LED_W_CHAN_MA   = 20;
 
 // --- Network ------------------------------------------------------------
 // NetWatchdog.h: WiFi down this long -> restart; WiFi up but MQTT down this
@@ -160,14 +232,8 @@ static_assert(MQTT_SOCKET_TIMEOUT_S < TASK_WDT_TIMEOUT_S,
 // --- Runtime ------------------------------------------------------------
 constexpr uint8_t  CMD_QUEUE_LEN      = 8;
 constexpr uint32_t LOOP_IDLE_DELAY_MS = 5;
-// Longest wait for the RMT lock (RmtLock.h): a strip frame holds it ~7 ms,
-// the status LED well under 1 ms. On timeout the show is skipped and retried.
-constexpr uint32_t RMT_LOCK_TIMEOUT_MS = 50;
-// The strips failing to get the RMT lock for this long means the holder hung
-// inside show() (e.g. the status LED on Core 0 waiting forever for a lost
-// TX-done interrupt). No watchdog sees that — loop() keeps running — so
-// main.cpp restarts. Normal holds last well under 10 ms.
-constexpr uint32_t SHOW_STALL_RESTART_MS = 2000;
+// Native RMT TX wait timeout per frame (4.1 ms nominal for 102 LEDs).
+constexpr uint32_t RMT_TX_TIMEOUT_MS  = 50;
 // The current frame is re-sent at least this often even when it has not
 // changed: SK6812s keep whatever they last latched, so a frame garbled by
 // noise on the data line would otherwise stay until the next change (all
@@ -176,6 +242,6 @@ constexpr uint32_t FRAME_REFRESH_MS = 2000;
 constexpr uint32_t SERIAL_WAIT_MS     = 3000;  // debug build only (main.cpp setup)
 
 // --- Firmware version -----------------------------------------------------
-constexpr char FW_VERSION[] = "1.7.0";
+constexpr char FW_VERSION[] = "1.8.0";
 
 }  // namespace cfg

@@ -1,5 +1,5 @@
 # ============================================================
-# BATH MIRROR — ESP32-S3 Zero (SK6812 RGBW), прошивка v1.7.0
+# BATH MIRROR — ESP32-S3 Zero (SK6812 RGBW), прошивка v1.8.0
 # ============================================================
 # MQTT-сущности умного зеркала ванной. Только ручной YAML — HA MQTT Discovery
 # прошивка не публикует.
@@ -42,12 +42,14 @@ mqtt:
   light:
     # --- Зеркало: MQTT JSON Light (вкл/выкл, яркость 0..255, RGB, эффекты) ---
     # effect_list: solid/makeup — базовый режим (RGB / только белый канал W);
-    # dark/rainbow/wave/comet — временные эффекты (4–10 с), после них state.effect снова solid/makeup;
-    # v1.6.0: стандарт — makeup/100 %, комета жёлтая, flame/embers удалены.
-    # v1.7.0: веса dark/rainbow/wave/comet = 90/130/100/90 (волна — база сравнения).
-    # Пауза 60–90 с от завершения эффекта; движение её больше не перезапускает.
-    # Анимация питания: слайдер/сегменты 50/50, отдельной MQTT-сущности нет.
-    # random — один из временных (в state отражается реально запущенный).
+    # dark/rainbow/wave/comet/aurora/prism/dual_comet/ripples — временные эффекты (4–10 с),
+    # после них state.effect снова solid/makeup. Каждый эффект и анимация питания отключаются
+    # флагами ENABLE_EFFECT_* / ENABLE_POWER_ANIM_* в firmware/lib/MirrorCore/src/Config.h.
+    # v1.8.0: добавлены aurora, prism, dual_comet, ripples и 3-я анимация питания (curtain);
+    # нативный параллельный RMT, ограничитель тока 4,5 А, перцептивное диммирование, OTA.
+    # Пауза 60–90 с от завершения эффекта; движение её не перезапускает.
+    # Анимация питания: слайдер/сегменты/шторка (1/3), отдельной MQTT-сущности нет.
+    # random — один из включённых временных (в state отражается реально запущенный).
     - name: "Зеркало в душевой"
       unique_id: mirror_bath_flat8
       schema: json
@@ -69,6 +71,10 @@ mqtt:
         - rainbow
         - wave
         - comet
+        - aurora
+        - prism
+        - dual_comet
+        - ripples
       transition: false
       flash: false
       retain: false
@@ -196,6 +202,18 @@ mqtt:
       unique_id: mirror_free_heap
       state_topic: "home/flat8/bath/mirror/diag"
       value_template: "{{ value_json.free_heap }}"
+      availability_topic: "home/flat8/bath/mirror/availability"
+      device_class: data_size
+      unit_of_measurement: "B"
+      state_class: measurement
+      entity_category: diagnostic
+      icon: "mdi:memory"
+      device: *mirror_device
+
+    - name: "Зеркало: минимум свободной памяти"
+      unique_id: mirror_min_free_heap
+      state_topic: "home/flat8/bath/mirror/diag"
+      value_template: "{{ value_json.min_free_heap }}"
       availability_topic: "home/flat8/bath/mirror/availability"
       device_class: data_size
       unit_of_measurement: "B"

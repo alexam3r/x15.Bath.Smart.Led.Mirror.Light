@@ -1,5 +1,7 @@
 #include "ColorMath.h"
 
+#include "Frame.h"
+
 uint8_t scale8(uint8_t x, uint8_t k) {
     return ((uint16_t)x * (1 + k)) >> 8;
 }
@@ -40,11 +42,50 @@ struct CieTables {
 
 constexpr CieTables kCie{};
 
+// Compile-time quarter-wave cosine table (256 bytes of flash, zero runtime float).
+// cos8(0) == 255, cos8(64) == 128, cos8(128) == 0, cos8(192) == 128.
+// Uses Taylor series of cos(x) over [0, pi/2] (max error < 1e-6).
+struct TrigTable {
+    uint8_t cosVal[256];
+
+    static constexpr double cosQuarter(double x) {
+        const double x2 = x * x;
+        return 1.0 - x2 / 2.0 + (x2 * x2) / 24.0 - (x2 * x2 * x2) / 720.0 +
+               (x2 * x2 * x2 * x2) / 40320.0 - (x2 * x2 * x2 * x2 * x2) / 3628800.0;
+    }
+
+    constexpr TrigTable() : cosVal{} {
+        constexpr double kHalfPi = 1.5707963267948966;
+        for (int i = 0; i < 256; ++i) {
+            double c = 0.0;
+            if (i == 64 || i == 192) {
+                c = 0.0;
+            } else if (i < 64) {
+                c = cosQuarter(kHalfPi * i / 64.0);
+            } else if (i <= 128) {
+                c = -cosQuarter(kHalfPi * (128 - i) / 64.0);
+            } else if (i < 192) {
+                c = -cosQuarter(kHalfPi * (i - 128) / 64.0);
+            } else {
+                c = cosQuarter(kHalfPi * (256 - i) / 64.0);
+            }
+            const double scaled = (c + 1.0) * 127.5 + 0.5;
+            cosVal[i] = scaled < 0.0 ? 0 : (scaled > 255.0 ? 255 : static_cast<uint8_t>(scaled));
+        }
+    }
+};
+
+constexpr TrigTable kTrig{};
+
 }  // namespace
 
 uint8_t cie8(uint8_t lightness) { return kCie.toPwm[lightness]; }
 
 uint8_t lightness8(uint8_t pwm) { return kCie.toLightness[pwm]; }
+
+uint8_t cos8(uint8_t phase) { return kTrig.cosVal[phase]; }
+
+uint8_t sin8(uint8_t phase) { return kTrig.cosVal[static_cast<uint8_t>(phase - 64u)]; }
 
 uint8_t lerp8Perceptual(uint8_t a, uint8_t b, uint8_t t) {
     if (t == 0) return a;
@@ -119,4 +160,22 @@ Rgbw hsv(uint16_t hue) {
 
 uint32_t packColor(Rgbw c) {
     return ((uint32_t)c.w << 24) | ((uint32_t)c.r << 16) | ((uint32_t)c.g << 8) | c.b;
+}
+
+uint8_t powerLimitScale(const Frame& f, uint32_t budgetMa, uint8_t rgbChanMa, uint8_t wChanMa) {
+    if (budgetMa == 0) return 0;
+    uint32_t totalMa255 = 0;
+    for (uint16_t i = 0; i < Frame::kSize; ++i) {
+        const Rgbw p = f[i];
+        const uint32_t rgbSum = static_cast<uint32_t>(p.r) + p.g + p.b;
+        totalMa255 += rgbSum * rgbChanMa + static_cast<uint32_t>(p.w) * wChanMa;
+    }
+    const uint64_t limitMa255 = static_cast<uint64_t>(budgetMa) * 255ULL;
+    if (totalMa255 <= limitMa255) return 255;
+    // scale8(x, k) = (x * (k + 1)) >> 8 <= x * (k + 1) / 256.
+    // Pick the largest k such that (k + 1) / 256 <= limitMa255 / totalMa255.
+    const uint64_t kPlusOne = (limitMa255 * 256ULL) / totalMa255;
+    if (kPlusOne == 0) return 0;
+    if (kPlusOne >= 256ULL) return 255;
+    return static_cast<uint8_t>(kPlusOne - 1ULL);
 }

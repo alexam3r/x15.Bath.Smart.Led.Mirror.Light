@@ -24,14 +24,7 @@ void SnakeBase::begin(const EffectContext& ctx) {
 uint16_t SnakeBase::stepIntervalMs() const { return static_cast<uint16_t>(cfg::SNAKE_STEP_MS); }
 
 bool SnakeBase::step(Frame& out, const EffectContext& ctx) {
-    float alpha = 1.0f;
-    if (step_ < cfg::SNAKE_FADE_STEPS) {
-        alpha = static_cast<float>(step_) / static_cast<float>(cfg::SNAKE_FADE_STEPS);
-    } else if (step_ > kTotalSteps - cfg::SNAKE_FADE_STEPS) {
-        alpha = static_cast<float>(kTotalSteps - step_) / static_cast<float>(cfg::SNAKE_FADE_STEPS);
-    }
-    if (alpha < 0.0f) alpha = 0.0f;
-    if (alpha > 1.0f) alpha = 1.0f;
+    const uint8_t alpha = fadeAlpha(step_, kTotalSteps, cfg::SNAKE_FADE_STEPS);
 
     int head = static_cast<int>(startPos_) + static_cast<int>(step_) * direction_;
     while (head < 0) head += cfg::TOTAL_LEDS;
@@ -47,16 +40,14 @@ bool SnakeBase::step(Frame& out, const EffectContext& ctx) {
     return step_ <= kTotalSteps;
 }
 
-Rgbw DarkSnake::renderPixel(Rgbw base, uint16_t dist, float alpha) const {
-    float snakeFactor = 1.0f;
-    if (dist < cfg::SNAKE_SIZE) {
-        snakeFactor = (dist < cfg::SNAKE_HEAD_SOLID)
-                          ? 0.0f
-                          : static_cast<float>(dist - cfg::SNAKE_HEAD_SOLID) /
-                                static_cast<float>(cfg::SNAKE_SIZE - cfg::SNAKE_HEAD_SOLID);
-    }
-    uint8_t res = static_cast<uint8_t>((1.0f - alpha * (1.0f - snakeFactor)) * 255.0f);
-    return scale(base, res);
+Rgbw DarkSnake::renderPixel(Rgbw base, uint16_t dist, uint8_t alpha) const {
+    if (dist >= cfg::SNAKE_SIZE || alpha == 0) return base;
+    const uint8_t snakeL = (dist < cfg::SNAKE_HEAD_SOLID)
+                               ? 0
+                               : static_cast<uint8_t>(static_cast<uint32_t>(dist - cfg::SNAKE_HEAD_SOLID) * 255U /
+                                                      (cfg::SNAKE_SIZE - cfg::SNAKE_HEAD_SOLID));
+    const uint8_t darkness = scale8(static_cast<uint8_t>(255 - snakeL), alpha);
+    return scale(base, cie8(static_cast<uint8_t>(255 - darkness)));
 }
 
 void RainbowSnake::begin(const EffectContext& ctx) {
@@ -72,8 +63,8 @@ void RainbowSnake::begin(const EffectContext& ctx) {
     }
 }
 
-Rgbw RainbowSnake::renderPixel(Rgbw base, uint16_t dist, float alpha) const {
-    if (dist >= cfg::SNAKE_SIZE) return base;
+Rgbw RainbowSnake::renderPixel(Rgbw base, uint16_t dist, uint8_t alpha) const {
+    if (dist >= cfg::SNAKE_SIZE || alpha == 0) return base;
 
     // From key colour order_[k] to the next one (the head colour after the
     // last), the short way round: -2..+3 wheel pixels per pixel (+3 for the
@@ -87,12 +78,11 @@ Rgbw RainbowSnake::renderPixel(Rgbw base, uint16_t dist, float alpha) const {
     wheel = (wheel + cfg::SNAKE_SIZE) % cfg::SNAKE_SIZE;
     uint16_t hue = static_cast<uint16_t>((static_cast<long>(wheel) * 65535L) / cfg::SNAKE_SIZE);
     Rgbw c = hsv(hue);
-    uint8_t a = static_cast<uint8_t>(alpha * 255.0f);
 
     Rgbw out;
-    out.r = static_cast<uint8_t>(scale8(c.r, a) + scale8(base.r, 255 - a));
-    out.g = static_cast<uint8_t>(scale8(c.g, a) + scale8(base.g, 255 - a));
-    out.b = static_cast<uint8_t>(scale8(c.b, a) + scale8(base.b, 255 - a));
-    out.w = scale8(base.w, 255 - a);
+    out.r = static_cast<uint8_t>(scale8(c.r, alpha) + scale8(base.r, 255 - alpha));
+    out.g = static_cast<uint8_t>(scale8(c.g, alpha) + scale8(base.g, 255 - alpha));
+    out.b = static_cast<uint8_t>(scale8(c.b, alpha) + scale8(base.b, 255 - alpha));
+    out.w = scale8(base.w, 255 - alpha);
     return out;
 }

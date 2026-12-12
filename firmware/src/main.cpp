@@ -1,6 +1,6 @@
-// Smart Mirror firmware, v1.0.0. Core 1: setup()/loop() below — button, PIR,
+// Smart Mirror firmware, v1.8.0. Core 1: setup()/loop() below — button, PIR,
 // Mirror state machine, LedDriver (ARCHITECTURE.md 3.1, 3.3). Core 0:
-// Network.cpp (WiFi/MQTT/watchdog). The two sides talk only through
+// Network.cpp (WiFi/MQTT/OTA/watchdog). The two sides talk only through
 // cmdQueue and snapQueue; neither core touches the other's objects.
 #include <Arduino.h>
 #include <esp_attr.h>
@@ -16,7 +16,6 @@
 #include "Mirror.h"
 #include "Network.h"
 #include "PersistedFlags.h"
-#include "RmtLock.h"
 #include "Types.h"
 
 static uint32_t espRandom(uint32_t bound) { return bound ? esp_random() % bound : 0; }
@@ -34,9 +33,8 @@ static QueueHandle_t cmdQueue  = nullptr;
 static QueueHandle_t snapQueue = nullptr;
 
 static StateSnapshot lastSnapshot;
-static bool          redrawPending = false;  // last show() lost the RMT lock: draw again
-static uint32_t      lastShowMs    = 0;      // last frame actually sent to the strips
-static uint32_t      showFailingSince = 0;   // first show() that lost the RMT lock in a row
+static bool          redrawPending = false;
+static uint32_t      lastShowMs    = 0;
 
 static void applyFlag(CommandType type, bool flag) {
     Command c;
@@ -59,13 +57,10 @@ static void restoreFlags() {
 }
 
 void setup() {
-    // First thing: SK6812s keep their last frame across an ESP reset (network
-    // watchdog, panic, brownout), and their data lines float until begin().
-    // Clearing them here keeps a reboot from leaving the old frame — or noise
-    // picked up by the floating lines — on the ring for seconds. The RMT lock
-    // (shared with the status LED on Core 0) must exist before the first show().
-    if (!rmt_lock::init()) esp_restart();
-    leds.begin();
+    // First thing: SK6812s keep their last frame across an ESP reset, and
+    // installing RMT channels 0 & 1 here on Core 1 pins the shared RMT ISR to
+    // Core 1 permanently (away from WiFi on Core 0).
+    if (!leds.begin()) esp_restart();
 
     Serial.begin(115200);
 #if DEBUG_LOG_ENABLED
@@ -82,8 +77,6 @@ void setup() {
 
     cmdQueue  = xQueueCreate(cfg::CMD_QUEUE_LEN, sizeof(Command));
     snapQueue = xQueueCreate(1, sizeof(StateSnapshot));
-    // Out of memory at boot: a restart is the only sane answer — running on
-    // would crash on a null queue or leave the mirror offline for good.
     if (cmdQueue == nullptr || snapQueue == nullptr) esp_restart();
 
     mirror.begin(millis());
@@ -95,12 +88,8 @@ void setup() {
 
     if (!network::start(cmdQueue, snapQueue)) esp_restart();
 
-    // Core 1 has no watchdog by default (the Arduino core leaves the loop
-    // task unsubscribed and sdkconfig only watches the Core 0 idle task). A
-    // hung show() or loop() would freeze the mirror for good while Core 0
-    // kept reporting it healthy. With this the Arduino core feeds the task
-    // watchdog before every loop() pass (every 5..12 ms); a pass that takes
-    // longer than CONFIG_ESP_TASK_WDT_TIMEOUT_S (5 s) panics and reboots.
+    // Feed the Core 1 task watchdog before every loop() pass (every 5..10 ms);
+    // a pass longer than CONFIG_ESP_TASK_WDT_TIMEOUT_S (5 s) panics and reboots.
     enableLoopWDT();
 }
 
@@ -116,24 +105,15 @@ void loop() {
     mirror.onPir(digitalRead(cfg::PIN_PIR) == HIGH, now);  // 3. PIR
     mirror.tick(now);                                      // 4. timers + animation step
 
-    // 5. output: when the frame changed, when the last attempt lost the RMT
-    // lock and drew nothing, and every FRAME_REFRESH_MS regardless, so a
-    // frame corrupted on the wire heals itself.
+    // 5. output: when the frame changed, when a prior TX failed, and every
+    // FRAME_REFRESH_MS regardless so wire noise heals itself.
     const bool refreshDue = (uint32_t)(now - lastShowMs) >= cfg::FRAME_REFRESH_MS;
     if (mirror.takeFrameDirty() || redrawPending || refreshDue) {
         if (leds.show(mirror.frame())) {
             redrawPending = false;
             lastShowMs = now;
         } else {
-            if (!redrawPending) showFailingSince = now;
             redrawPending = true;
-            // The lock has been held for seconds: its holder hung in show().
-            // loop() still feeds the task watchdog, so restart ourselves.
-            if ((uint32_t)(now - showFailingSince) > cfg::SHOW_STALL_RESTART_MS) {
-                MLOG("[%lu] RMT lock held for %lu ms -> restart\n", (unsigned long)now,
-                     (unsigned long)(now - showFailingSince));
-                esp_restart();
-            }
         }
     }
 

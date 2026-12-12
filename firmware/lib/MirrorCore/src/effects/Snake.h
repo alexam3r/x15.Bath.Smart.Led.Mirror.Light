@@ -16,9 +16,9 @@ public:
     bool step(Frame& out, const EffectContext& ctx) override;
 
 protected:
-    // dist in [0, TOTAL_LEDS): directed distance from the head (see v27
-    // processAnimation MODE_EFFECT_SNAKE). alpha in [0, 1]: fade-in/out.
-    virtual Rgbw renderPixel(Rgbw base, uint16_t dist, float alpha) const = 0;
+    // dist in [0, TOTAL_LEDS): directed distance from the head.
+    // alpha in [0, 255]: fade-in/out weight.
+    virtual Rgbw renderPixel(Rgbw base, uint16_t dist, uint8_t alpha) const = 0;
 
     uint16_t step_     = 0;
     uint16_t startPos_ = 0;
@@ -27,7 +27,7 @@ protected:
 
 class DarkSnake : public SnakeBase {
 protected:
-    Rgbw renderPixel(Rgbw base, uint16_t dist, float alpha) const override;
+    Rgbw renderPixel(Rgbw base, uint16_t dist, uint8_t alpha) const override;
 };
 
 // v1.4.2: every start shuffles the six key colours (red, yellow, green,
@@ -39,7 +39,7 @@ public:
     void begin(const EffectContext& ctx) override;
 
 protected:
-    Rgbw renderPixel(Rgbw base, uint16_t dist, float alpha) const override;
+    Rgbw renderPixel(Rgbw base, uint16_t dist, uint8_t alpha) const override;
 
 private:
     static constexpr uint8_t kColours = 6;

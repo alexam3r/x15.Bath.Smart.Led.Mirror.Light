@@ -46,8 +46,21 @@ uint8_t lerp8Perceptual(uint8_t a, uint8_t b, uint8_t t);
 // lerp8Perceptual applied independently to each of r, g, b, w.
 Rgbw lerpPerceptual(Rgbw a, Rgbw b, uint8_t t);
 
+// Cosine wave mapped to 0..255: cos8(0) == 255, cos8(128) == 0, cos8(255) ≈ 255.
+uint8_t cos8(uint8_t phase);
+
+// Sine wave mapped to 0..255: sin8(0) == 128, sin8(64) == 255, sin8(192) == 0.
+uint8_t sin8(uint8_t phase);
+
 // Adafruit_NeoPixel::ColorHSV(hue, 255, 255), split into Rgbw (w = 0).
 Rgbw hsv(uint16_t hue);
 
 // Adafruit NEO_GRBW packed layout: (w<<24) | (r<<16) | (g<<8) | b.
 uint32_t packColor(Rgbw c);
+
+class Frame;
+
+// Software current limiter: returns 255 when estimated strip current fits
+// within `budgetMa`, or a uniform scale factor (0..254) so scaling every
+// pixel by it keeps current <= budgetMa while preserving colour balance.
+uint8_t powerLimitScale(const Frame& f, uint32_t budgetMa, uint8_t rgbChanMa, uint8_t wChanMa);

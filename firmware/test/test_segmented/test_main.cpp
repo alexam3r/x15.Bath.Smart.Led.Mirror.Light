@@ -2,6 +2,7 @@
 #include <initializer_list>
 
 #include "Frame.h"
+#include "effects/CurtainAnimation.h"
 #include "effects/SegmentedAnimation.h"
 #include "effects/SlideAnimation.h"
 
@@ -86,7 +87,7 @@ static void test_segments_have_perceptual_edges_without_additive_overlap(void) {
     for (int i = 0; i < 8; ++i) TEST_ASSERT_EQUAL_UINT8(core, frame[i].w);
     TEST_ASSERT_TRUE(frame[167].w > frame[166].w && frame[166].w > frame[165].w);
     TEST_ASSERT_EQUAL_UINT8(0, frame[164].w);
-    TEST_ASSERT_EQUAL_UINT8(scale8(core, cie8(191)), frame[167].w);
+    TEST_ASSERT_EQUAL_UINT8(cie8(scale8(102, 191)), frame[167].w);
     // Subsequent overlapping halos must not cause brightness to overshoot or
     // fall backwards as more segments join the pattern.
     Frame previous = frame;
@@ -142,6 +143,50 @@ static void test_fresh_slider_off_does_not_depend_on_previous_animation(void) {
     assertFrame(frame, kBlack);
 }
 
+static void test_curtain_matches_slider_duration_endpoints_and_reverses(void) {
+    for (auto rnd : {zeroRandom, maxRandom, seededRandom}) {
+        CurtainAnimation curtain;
+        SlideAnimation slide;
+        Frame frame, other;
+        curtain.startOn(rnd);
+        slide.startOn(9);
+        for (int call = 1; call <= 102; ++call) {
+            const bool running = curtain.step(frame, kWhite);
+            TEST_ASSERT_EQUAL(slide.step(other, kWhite), running);
+            if (call == 1) assertFrame(frame, kBlack);
+            if (call == 102) assertFrame(frame, kWhite);
+        }
+        curtain.startOff(rnd);
+        slide.startOff();
+        for (int call = 1; call <= 103; ++call) {
+            TEST_ASSERT_EQUAL(slide.step(other, kWhite), curtain.step(frame, kWhite));
+            if (call == 1) assertFrame(frame, kWhite);
+            if (call == 103) assertFrame(frame, kBlack);
+        }
+    }
+
+    // Immediate power-off before step 1 stays dark (Ruling R17).
+    CurtainAnimation c;
+    Frame f;
+    c.startOn(zeroRandom);
+    c.startOff();
+    TEST_ASSERT_FALSE(c.step(f, kWhite));
+    assertFrame(f, kBlack);
+
+    // Mid-transition reversal keeps pattern and reaches full lit cleanly.
+    c.startOn(maxRandom);
+    for (int i = 0; i < 40; ++i) c.step(f, kRgb);
+    c.startOff();
+    for (int i = 0; i < 10; ++i) c.step(f, kRgb);
+    Frame before = f;
+    c.reverseToOn();
+    c.step(f, kRgb);
+    c.step(f, kRgb);
+    for (uint16_t i = 0; i < Frame::kSize; ++i) TEST_ASSERT_TRUE(before[i] == f[i]);
+    while (c.step(f, kRgb)) {}
+    assertFrame(f, kRgb);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_segments_match_slider_duration_and_endpoints);
@@ -149,5 +194,6 @@ int main(int, char**) {
     RUN_TEST(test_segments_have_perceptual_edges_without_additive_overlap);
     RUN_TEST(test_segments_reverse_without_changing_pattern_or_flashing);
     RUN_TEST(test_fresh_slider_off_does_not_depend_on_previous_animation);
+    RUN_TEST(test_curtain_matches_slider_duration_endpoints_and_reverses);
     return UNITY_END();
 }

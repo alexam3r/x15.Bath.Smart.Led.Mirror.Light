@@ -176,6 +176,44 @@ static void test_frame_clear(void) {
     }
 }
 
+static void test_trig_lut(void) {
+    TEST_ASSERT_EQUAL_UINT8(255, cos8(0));
+    TEST_ASSERT_EQUAL_UINT8(128, cos8(64));
+    TEST_ASSERT_EQUAL_UINT8(0, cos8(128));
+    TEST_ASSERT_EQUAL_UINT8(128, cos8(192));
+
+    TEST_ASSERT_EQUAL_UINT8(128, sin8(0));
+    TEST_ASSERT_EQUAL_UINT8(255, sin8(64));
+    TEST_ASSERT_EQUAL_UINT8(128, sin8(128));
+    TEST_ASSERT_EQUAL_UINT8(0, sin8(192));
+}
+
+static void test_power_limit_scale(void) {
+    Frame f;
+    // Makeup full white (168 * 20 mA = 3360 mA <= 4500 mA) stays unscaled.
+    f.fill(Rgbw{0, 0, 0, 255});
+    TEST_ASSERT_EQUAL_UINT8(255, powerLimitScale(f, cfg::POWER_BUDGET_MA, cfg::LED_RGB_CHAN_MA, cfg::LED_W_CHAN_MA));
+
+    // Default warm RGB (168 * 445/255 * 15 mA ≈ 4398 mA <= 4500 mA) stays unscaled.
+    f.fill(Rgbw{cfg::DEFAULT_R, cfg::DEFAULT_G, cfg::DEFAULT_B, 0});
+    TEST_ASSERT_EQUAL_UINT8(255, powerLimitScale(f, cfg::POWER_BUDGET_MA, cfg::LED_RGB_CHAN_MA, cfg::LED_W_CHAN_MA));
+
+    // Full pure RGB white (168 * 3 * 15 mA = 7560 mA > 4500 mA) scales cleanly within budget.
+    f.fill(Rgbw{255, 255, 255, 0});
+    const uint8_t k = powerLimitScale(f, cfg::POWER_BUDGET_MA, cfg::LED_RGB_CHAN_MA, cfg::LED_W_CHAN_MA);
+    TEST_ASSERT_TRUE(k < 200 && k > 120);
+    f.scale(k);
+    uint32_t postMa255 = 0;
+    for (uint16_t i = 0; i < Frame::kSize; ++i) {
+        postMa255 += (static_cast<uint32_t>(f[i].r) + f[i].g + f[i].b) * cfg::LED_RGB_CHAN_MA +
+                     static_cast<uint32_t>(f[i].w) * cfg::LED_W_CHAN_MA;
+    }
+    TEST_ASSERT_TRUE(postMa255 <= static_cast<uint32_t>(cfg::POWER_BUDGET_MA) * 255U);
+    // Colour balance preserved (R == G == B).
+    TEST_ASSERT_EQUAL_UINT8(f[0].r, f[0].g);
+    TEST_ASSERT_EQUAL_UINT8(f[0].r, f[0].b);
+}
+
 int main(int /*argc*/, char ** /*argv*/) {
     UNITY_BEGIN();
     RUN_TEST(test_config_derived_constants);
@@ -189,5 +227,7 @@ int main(int /*argc*/, char ** /*argv*/) {
     RUN_TEST(test_ring_dist_wraps);
     RUN_TEST(test_frame_scale);
     RUN_TEST(test_frame_clear);
+    RUN_TEST(test_trig_lut);
+    RUN_TEST(test_power_limit_scale);
     return UNITY_END();
 }
